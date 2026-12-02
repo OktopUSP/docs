@@ -205,6 +205,8 @@ end
 {% endtab %}
 
 {% tab title="Delete" %}
+Deletes the subscriptions of the device, except the ones the platform keeps on it (see [Subscriptions kept by the platform](scripts.md#subscriptions-kept-by-the-platform)).
+
 ```lua
 local uspMsg = [[
 {
@@ -217,7 +219,7 @@ local uspMsg = [[
             "delete": {
                 "allow_partial": true,
                 "obj_paths": [
-                    "Device.LocalAgent.Subscription.*."
+                    "Device.LocalAgent.Subscription.[ID!=\"oktopus-extra-fields\"&&ID!=\"oktopus-operation-complete\"]."
                 ]
             }
         }
@@ -561,9 +563,11 @@ listen_to_cwmp_event("*", "*", listen_to_cwmp_event_callback, 10, true)
 
 ### listen\_to\_usp\_event()
 
-Listen to TR-369 (USP) notifications sent by the devices: `OnBoardRequest` and `Event` notifications.
+Listen to TR-369 (USP) notifications sent by the devices: `OnBoardRequest`, `Event` and `ValueChange` notifications.
 
-A device sends `OnBoardRequest` on its own, but it only sends an `Event` it has a subscription for. For example, to receive `Boot!`, the device needs an entry in `Device.LocalAgent.Subscription.` with `NotifType` set to `Event` and `ReferenceList` set to `Device.Boot!`, which a script can create with [send\_usp\_message()](scripts.md#send_usp_message).
+A device sends `OnBoardRequest` on its own, but it only sends an `Event` or a `ValueChange` it has a subscription for. For example, to receive `Boot!`, the device needs an entry in `Device.LocalAgent.Subscription.` with `NotifType` set to `Event` and `ReferenceList` set to `Device.Boot!`, which a script can create with [send\_usp\_message()](scripts.md#send_usp_message). To be told when a parameter changes, the entry has `NotifType` set to `ValueChange` and the parameter paths in `ReferenceList`.
+
+The platform already keeps a `ValueChange` subscription on every TR-369 device for its WAN IPv4 address, IPv6 address and PPPoE user (see [Subscriptions kept by the platform](scripts.md#subscriptions-kept-by-the-platform)), so a script receives those changes without creating anything.
 
 #### Params:
 
@@ -574,9 +578,10 @@ A device sends `OnBoardRequest` on its own, but it only sends an `Event` it has 
     "onboard"            - OnBoardRequest
     "event.<event_name>" - Event with that name, e.g. "event.Boot!", "event.Periodic!"
     "event.*"            - Any Event
+    "valuechange"        - ValueChange of any subscribed parameter
     ```
 
-    If no value is set or the value is "\*", than it listens to all events.
+    If no value is set or the value is "\*", than it listens to all of them, `ValueChange` included: the callback has to check `event` before reading `notify.event` or `notify.valueChange`, since each notification carries only one of them.
 2. Device identifier \[string] (optional)\
    USP Agent Endpoint ID, serial number or `sn_v2` of the CPE. If it's not set or the value is "\*", then it listens to all devices event(s).
 3. Callback function (required)
@@ -607,18 +612,56 @@ Return:
 }
 ```
 
+A `ValueChange` carries the parameter that changed and its new value. `subscriptionId` is the ID of the subscription that caused it, `oktopus-extra-fields` for the one the platform keeps:
+
+```json
+{
+    "serial_number": "os::012345-ABC",
+    "event": "valuechange",
+    "notify": {
+        "subscriptionId": "oktopus-extra-fields",
+        "valueChange": {
+            "paramPath": "Device.IP.Interface.1.IPv4Address.1.IPAddress",
+            "paramValue": "203.0.113.10"
+        }
+    }
+}
+```
+
 Example:
 
 ```lua
 function listen_to_usp_event_callback(usp_event)
     if usp_event.event == "onboard" then
         print("Device onboarded: " .. usp_event.serial_number)
+    elseif usp_event.event == "valuechange" then
+        local change = usp_event.notify.valueChange
+        print("Device " .. usp_event.serial_number .. " changed " .. change.paramPath .. " to " .. change.paramValue)
     else
         print("Device " .. usp_event.serial_number .. " sent " .. usp_event.notify.event.eventName)
     end
 end
 listen_to_usp_event("*", "*", listen_to_usp_event_callback)
 ```
+
+#### Subscriptions kept by the platform
+
+The platform creates and maintains its own entries in `Device.LocalAgent.Subscription.` of the TR-369 devices. They are recognized by their `ID`:
+
+| ID                           | NotifType           | Created                                                                 | Used for                                                                                |
+| ---------------------------- | ------------------- | ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `oktopus-extra-fields`       | `ValueChange`       | On every TR-369 device, after its WAN fields are read                   | Keeping the WAN IP, IPv6 and PPPoE user of the devices list up to date when they change |
+| `oktopus-operation-complete` | `OperationComplete` | When a diagnostic runs on a model that only reports its result this way | Receiving the result of that diagnostic (ping, traceroute, speed test)                  |
+
+A device whose data model lacks one of the WAN objects (no `Device.PPP.`, for example) gets `oktopus-extra-fields` with the references it accepts.
+
+A script that manages subscriptions has to leave them alone:
+
+* Don't delete every subscription with `Device.LocalAgent.Subscription.*.`. Delete the others with a search expression: `Device.LocalAgent.Subscription.[ID!="oktopus-extra-fields"&&ID!="oktopus-operation-complete"].`
+* Don't set parameters on every subscription of the controller. Narrow the path to the ones the script owns, for example `Device.LocalAgent.Subscription.[Recipient+.EndpointID==proto::oktopus&&NotifType==OperationComplete].`
+* Don't take "the device already has a subscription" as "the script's subscription exists". Look for the script's own, by its `ID` or `NotifType`.
+
+An `oktopus-extra-fields` subscription that a script deleted or changed is created again within a day. Until then the device does not report the changes of its WAN, and the devices list only catches up on the next periodic reading.
 
 ### listen\_to\_qoe\_event()
 
@@ -2208,14 +2251,14 @@ end
 {% endtab %}
 
 {% tab title="Notification Subscriptions" %}
-Replaces any existing subscriptions with a standard set — one for operation-complete notifications on diagnostics, and one for transfer-complete events — and points them at this controller's MQTT notify topic.
+Replaces the existing subscriptions with a standard set — one for operation-complete notifications on diagnostics, and one for transfer-complete events — and points them at this controller's MQTT notify topic. The subscriptions the platform keeps on the device are left alone (see [Subscriptions kept by the platform](scripts.md#subscriptions-kept-by-the-platform)).
 
 ```lua
 local uspDeleteMsg = [[{
     "header": { "msg_id": "]] .. generate_random_string(8) .. [[", "msg_type": 10 },
     "body": { "request": { "delete": {
         "allow_partial": true,
-        "obj_paths": ["Device.LocalAgent.Subscription.*."]
+        "obj_paths": ["Device.LocalAgent.Subscription.[ID!=\"oktopus-extra-fields\"&&ID!=\"oktopus-operation-complete\"]."]
     }}}
 }]]
 
