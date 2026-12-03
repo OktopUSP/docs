@@ -219,7 +219,7 @@ local uspMsg = [[
             "delete": {
                 "allow_partial": true,
                 "obj_paths": [
-                    "Device.LocalAgent.Subscription.[ID!=\"oktopus-extra-fields\"&&ID!=\"oktopus-operation-complete\"]."
+                    "Device.LocalAgent.Subscription.[ID!=\"oktopus-extra-fields\"&&ID!=\"oktopus-operation-complete\"&&ID!=\"oktopus-boot\"]."
                 ]
             }
         }
@@ -652,16 +652,19 @@ The platform creates and maintains its own entries in `Device.LocalAgent.Subscri
 | ---------------------------- | ------------------- | ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
 | `oktopus-extra-fields`       | `ValueChange`       | On every TR-369 device, after its WAN fields are read                   | Keeping the WAN IP, IPv6 and PPPoE user of the devices list up to date when they change |
 | `oktopus-operation-complete` | `OperationComplete` | When a diagnostic runs on a model that only reports its result this way | Receiving the result of that diagnostic (ping, traceroute, speed test)                  |
+| `oktopus-boot`               | `Event`             | On every TR-369 device, together with `oktopus-extra-fields`            | Knowing the device rebooted (`Device.Boot!`), for its reboot history                    |
 
 A device whose data model lacks one of the WAN objects (no `Device.PPP.`, for example) gets `oktopus-extra-fields` with the references it accepts.
 
 A script that manages subscriptions has to leave them alone:
 
-* Don't delete every subscription with `Device.LocalAgent.Subscription.*.`. Delete the others with a search expression: `Device.LocalAgent.Subscription.[ID!="oktopus-extra-fields"&&ID!="oktopus-operation-complete"].`
+* Don't delete every subscription with `Device.LocalAgent.Subscription.*.`. Delete the others with a search expression: `Device.LocalAgent.Subscription.[ID!="oktopus-extra-fields"&&ID!="oktopus-operation-complete"&&ID!="oktopus-boot"].`
 * Don't set parameters on every subscription of the controller. Narrow the path to the ones the script owns, for example `Device.LocalAgent.Subscription.[Recipient+.EndpointID==proto::oktopus&&NotifType==OperationComplete].`
 * Don't take "the device already has a subscription" as "the script's subscription exists". Look for the script's own, by its `ID` or `NotifType`.
 
-An `oktopus-extra-fields` subscription that a script deleted or changed is created again within a day. Until then the device does not report the changes of its WAN, and the devices list only catches up on the next periodic reading.
+An `oktopus-extra-fields` or `oktopus-boot` subscription that a script deleted or changed is created again within a day. Until then the device does not report the changes of its WAN, and the devices list only catches up on the next periodic reading; its reboots are still found from its uptime.
+
+Because of `oktopus-boot`, a script that listens to `"event.Boot!"` or to every event receives the `Boot!` of all TR-369 devices without creating a subscription of its own.
 
 ### listen\_to\_qoe\_event()
 
@@ -2258,7 +2261,7 @@ local uspDeleteMsg = [[{
     "header": { "msg_id": "]] .. generate_random_string(8) .. [[", "msg_type": 10 },
     "body": { "request": { "delete": {
         "allow_partial": true,
-        "obj_paths": ["Device.LocalAgent.Subscription.[ID!=\"oktopus-extra-fields\"&&ID!=\"oktopus-operation-complete\"]."]
+        "obj_paths": ["Device.LocalAgent.Subscription.[ID!=\"oktopus-extra-fields\"&&ID!=\"oktopus-operation-complete\"&&ID!=\"oktopus-boot\"]."]
     }}}
 }]]
 
