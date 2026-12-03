@@ -326,7 +326,8 @@ end
     1 = setParameterValues\
     2 = addObject\
     3 = deleteObject\
-    4 = getParameterNames
+    4 = getParameterNames\
+    6 = reboot
 
 Return:
 
@@ -343,6 +344,7 @@ The data returned depends on the TR-069 message type:
 
 * If it is a read or add operation the function will return a _table_.&#x20;
 * If it is a delete or set operation the data returned will be a _boolean_ indicating if the result was a success or failure.
+* If it is a reboot operation the data returned will be `true` once the CPE has accepted the Reboot, which it answers right away and restarts afterwards (so it does not mean the CPE is back yet). A CWMP fault from the CPE, or any other answer, comes back as the error _table_ above.
 
 Example:
 
@@ -485,6 +487,31 @@ if getParameternames["error_message"] ~= nil then
   for _, value in pairs(getParameternames) do
     print("Parameter Name" .. value)
   end
+end
+```
+{% endtab %}
+
+{% tab title="Reboot" %}
+```lua
+local rebootType = 6
+
+local xmlContentReboot = [[<?xml version="1.0" encoding="UTF-8"?>
+<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cwmp="urn:dslforum-org:cwmp-1-0">
+  <soap:Header/>
+  <soap:Body>
+    <cwmp:Reboot>
+      <CommandKey>oktopus</CommandKey>
+    </cwmp:Reboot>
+  </soap:Body>
+</soap:Envelope>
+]]
+local serial_number = "HUAWNFYC-35454645"
+
+local rebootTest = send_cwmp_message(serial_number, xmlContentReboot, rebootType)
+if type(rebootTest) == "table" then
+    print("SN: " .. serial_number .. " | Error Message: " .. rebootTest["error_message"] .. " | Code: " .. rebootTest["error_code"])
+else
+    print("Reboot accepted")
 end
 ```
 {% endtab %}
